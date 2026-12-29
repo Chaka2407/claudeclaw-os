@@ -270,10 +270,27 @@ for path in sorted(paths, key=lambda p: paths[p].lower()):
     # Milestones due within HORIZON days and not Done.
     ms = table_rows(text, "Milestones")
     ms_out = []
+    # Read the due date from the date column (Target Date > Due > Date), not the
+    # first date anywhere in the row: status/notes cells often carry
+    # "checked YYYY-MM-DD" stamps that would otherwise be misread as due dates.
+    date_col = None
+    if ms:
+        hdr = [h.lower() for h in cells(ms[0])]
+        for want in ("target", "due", "date"):
+            hits = [i for i, h in enumerate(hdr) if want in h]
+            if hits:
+                date_col = hits[0]
+                break
     for row in ms:
         if "✅" in row or "Done" in row:
             continue
-        m = DATE_RE.search(row)
+        c = cells(row)
+        if set("".join(c)) <= set("-: "):
+            continue  # separator row
+        if date_col is not None:
+            m = DATE_RE.search(c[date_col]) if date_col < len(c) else None
+        else:
+            m = DATE_RE.search(row)  # no recognizable header: old behaviour
         if not m:
             continue
         d = datetime.strptime(m.group(1), "%Y-%m-%d").date()
