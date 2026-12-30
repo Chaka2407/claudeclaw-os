@@ -20,6 +20,7 @@ vi.mock('./logger.js', () => ({
 }));
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { classifyError } from './errors.js';
 import { ClaudeSdkEngineAdapter, EngineFactory, getAcpCommand, engineSupportsSystemPrompt } from './agent-engine/index.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,6 +99,26 @@ describe('Agent Provider Engine', () => {
       },
     });
     expect(events[5]).toMatchObject({ type: 'result', text: 'hello', stopReason: 'success' });
+  });
+
+  it('throws an auth error instead of returning "Not logged in" as the answer', async () => {
+    const adapter = new ClaudeSdkEngineAdapter();
+    const run = collect(adapter, [
+      { type: 'assistant', parent_tool_use_id: null, error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } },
+      { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' },
+    ]);
+    const err = await run.then(() => null, (e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(classifyError(err).category).toBe('auth');
+  });
+
+  it('does not fail a normal answer that merely mentions being logged out', async () => {
+    const adapter = new ClaudeSdkEngineAdapter();
+    const events = await collect(adapter, [
+      { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } },
+      { type: 'result', subtype: 'success', result: 'Not logged in · Please run /login' },
+    ]);
+    expect(events.at(-1)).toMatchObject({ type: 'result', text: 'Not logged in · Please run /login' });
   });
 
   it('assembles full turn text when a turn ends text -> tool_use -> trailing text', async () => {

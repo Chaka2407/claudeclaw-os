@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderConfig } from './provider.js';
-import { getDueTasks } from './db.js';
+import { claimNextMissionTask, completeMissionTask, getDueTasks, updateTaskAfterRun } from './db.js';
+import { runAgent } from './agent.js';
 import { messageQueue } from './message-queue.js';
 
 const state = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ vi.mock('./config.js', () => ({
   agentMcpAllowlist: ['filesystem'],
   agentDefaultModel: undefined,
   agentProvider: state.provider,
+  DEFAULT_TIMEZONE: 'UTC',
 }));
 
 vi.mock('./logger.js', () => ({
@@ -89,5 +91,22 @@ describe('scheduler provider selection', () => {
     expect(send).toHaveBeenCalled();
     expect(state.runAgentCalls).toHaveLength(1);
     expect(state.runAgentCalls[0][8]).toEqual({ type: 'codex', model: 'gpt-5.3-codex' } satisfies ProviderConfig);
+  });
+
+  it('records failure and alerts when a cron or mission run throws', async () => {
+    const { initScheduler } = await import('./scheduler.js');
+    vi.mocked(runAgent).mockRejectedValueOnce(new Error('Authentication failed.')).mockRejectedValueOnce(new Error('Authentication failed.'));
+    vi.mocked(claimNextMissionTask).mockReturnValueOnce({ id: 'm1', title: 'My mission', prompt: 'x' } as never);
+    const send = vi.fn(async (_text: string) => {});
+    initScheduler(send, 'main');
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const fn of state.enqueued.slice(0, 2)) await fn();
+
+    expect(vi.mocked(updateTaskAfterRun)).toHaveBeenCalledWith('cron-1', expect.any(Number), 'Authentication failed.', 'failed');
+    expect(vi.mocked(completeMissionTask)).toHaveBeenCalledWith('m1', null, 'failed', 'Authentication failed.');
+    const sent = send.mock.calls.map((c) => c[0]);
+    expect(sent.some((t) => t.includes('Task failed: "daily briefing'))).toBe(true);
+    expect(sent.some((t) => t.includes('Mission task failed: "My mission"'))).toBe(true);
   });
 });

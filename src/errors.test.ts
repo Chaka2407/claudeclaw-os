@@ -28,7 +28,7 @@ describe('classifyError', () => {
     const classified = classifyError(err);
     expect(classified.category).toBe('auth');
     expect(classified.recovery.shouldRetry).toBe(false);
-    expect(classified.recovery.userMessage).toContain('claude login');
+    expect(classified.recovery.userMessage).toContain('claude auth login');
   });
 
   it('classifies OAuth token expired as auth', () => {

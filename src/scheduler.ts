@@ -304,6 +304,11 @@ async function runDueMissionTasks(): Promise<void> {
       } else {
         completeMissionTask(mission.id, null, 'failed', errMsg.slice(0, 500));
         logger.error({ err, missionId: mission.id }, 'Mission task failed');
+        try {
+          await sender(`❌ Mission task failed: "${mission.title}" — ${errMsg.slice(0, 200)}`);
+        } catch (sendErr) {
+          logger.warn({ err: sendErr, missionId: mission.id }, 'Failed to send mission failure notification');
+        }
       }
     } finally {
       clearInterval(cancelPoll);

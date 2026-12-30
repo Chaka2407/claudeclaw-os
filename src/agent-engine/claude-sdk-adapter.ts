@@ -155,6 +155,11 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
     // top-level text blocks reconstructs the full response. Subagent text is
     // excluded (parent_tool_use_id != null) so it never leaks into the reply.
     const turnTextBlocks: string[] = [];
+    // When Claude is logged out, the SDK doesn't throw: it returns a normal
+    // "success" result whose text is "Not logged in · Please run /login". The only
+    // structured signal is `error` on the assistant message. Track it so the turn
+    // fails instead of delivering that text as an answer.
+    let authError: Error | null = null;
 
     // SDK 0.3.x requires `allowDangerouslySkipPermissions: true` whenever
     // `permissionMode` is 'bypassPermissions'. Resolve the mode first, then default
@@ -214,6 +219,11 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
 
       if (ev.type === 'assistant') {
         const msg = ev.message as Record<string, unknown> | undefined;
+        if (ev.parent_tool_use_id == null) {
+          authError = ev.error === 'authentication_failed' || ev.error === 'oauth_org_not_allowed'
+            ? new Error(`Claude authentication failed (${ev.error})`)
+            : null;
+        }
         const msgUsage = msg?.usage as Record<string, number> | undefined;
         const callCacheRead = msgUsage?.cache_read_input_tokens ?? 0;
         const callInputTokens = msgUsage?.input_tokens ?? 0;
@@ -303,6 +313,7 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
       }
 
       if (ev.type === 'result') {
+        if (authError) throw authError;
         const evUsage = ev.usage as Record<string, number> | undefined;
         const usage = evUsage ? {
           inputTokens: evUsage.input_tokens ?? 0,
@@ -339,7 +350,8 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
         );
         return;
       }
-      throw err;
+      // A logged-out process may also exit non-zero; report the real cause.
+      throw authError ?? err;
     }
   }
 }

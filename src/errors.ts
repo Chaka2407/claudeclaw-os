@@ -204,7 +204,7 @@ export function classifyError(err: unknown, contextTokens?: number): AgentError 
       shouldNewChat: false,
       shouldSwitchModel: false,
       retryAfterMs: 0,
-      userMessage: 'Authentication failed. Run `claude login` in your terminal to re-authenticate.',
+      userMessage: 'Authentication failed. Claude may be logged out: run `claude auth login` in a terminal on the bot machine, then re-run this.',
     }, raw);
   }
 
