@@ -6,8 +6,6 @@
  * "Something went wrong."
  */
 
-import { redactSecrets, scanForSecrets } from './exfiltration-guard.js';
-
 /** Marks a turn that Claude itself reported as failed (vs. a transport error). */
 export const TURN_FAILED_PREFIX = 'Agent turn failed';
 
@@ -176,14 +174,14 @@ export function classifyError(err: unknown, contextTokens?: number): AgentError 
 
   // Claude ran and reported failure. Show the reason. Never auto-retry: the
   // turn may already have taken actions that a second run would repeat.
+  // The engine adapter has already run this text through the leak filter.
   if (text.startsWith(TURN_FAILED_PREFIX)) {
-    const safe = redactSecrets(text, scanForSecrets(text));
     return new AgentError('unknown', {
       shouldRetry: false,
       shouldNewChat: false,
       shouldSwitchModel: false,
       retryAfterMs: 0,
-      userMessage: safe.length > 400 ? `${safe.slice(0, 400)}…` : safe,
+      userMessage: text.length > 400 ? `${text.slice(0, 400)}…` : text,
     }, raw);
   }
 

@@ -13,6 +13,8 @@ vi.mock('./env.js', () => ({
 vi.mock('./config.js', () => ({
   AGENT_MAX_TURNS: 30,
   DEFAULT_TIMEZONE: 'America/New_York',
+  EXFILTRATION_GUARD_ENABLED: true,
+  PROTECTED_ENV_VARS: ['GOOGLE_API_KEY'],
   PROJECT_ROOT: '/tmp/test',
   agentCwd: undefined,
   agentSystemPrompt: undefined,
@@ -32,6 +34,7 @@ vi.mock('./logger.js', () => ({
 }));
 
 import { runAgent, runAgentWithRetry, withCurrentTime } from './agent.js';
+import { readEnvFile } from './env.js';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,6 +101,18 @@ describe('missing saved conversation', () => {
     await expect(runAgent('hi', 'old-1', noop, undefined, undefined, undefined, undefined, undefined, claudeProvider))
       .rejects.toMatchObject({ category: 'session_missing' });
     expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides protected .env values in the reason, even across the length limit', async () => {
+    const secret = 'plain-Value_no.pattern-matches-1234567890';
+    vi.mocked(readEnvFile).mockImplementation((keys): Record<string, string> => (keys.includes('GOOGLE_API_KEY') ? { GOOGLE_API_KEY: secret } : {}));
+    mockQuery.mockImplementation(() => mockQueryEvents([
+      { type: 'result', subtype: 'error_during_execution', is_error: true, errors: [`${'x'.repeat(340)} ${secret} end`] },
+    ])());
+    const err = await runAgent('hi', undefined, noop, undefined, undefined, undefined, undefined, undefined, claudeProvider).catch((e) => e);
+    vi.mocked(readEnvFile).mockImplementation(() => ({}));
+    expect(err.recovery.userMessage).toContain('[REDACTED]');
+    expect(err.recovery.userMessage).not.toContain('plain-Value');
   });
 
   it('shows the reason for other failed turns and does not re-run them', async () => {

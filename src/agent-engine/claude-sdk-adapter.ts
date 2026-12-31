@@ -2,6 +2,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { TURN_FAILED_PREFIX } from '../errors.js';
 import { logger } from '../logger.js';
+import { redactOutbound } from '../outbound-redaction.js';
 import { getToolGate } from './tool-gate.js';
 import type {
   AgentEngine,
@@ -338,7 +339,12 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
         // fail the turn; otherwise callers see an empty result and say "Done."
         if (!assembledText && !sdkResult && typeof ev.subtype === 'string' && ev.subtype.startsWith('error_')) {
           const errors = Array.isArray(ev.errors) ? ev.errors.filter((e) => typeof e === 'string') : [];
-          turnError = new Error(`${TURN_FAILED_PREFIX} (${ev.subtype}): ${errors.join('; ') || 'no details given'}`);
+          // This text is shown to the user, so apply the full leak filter here,
+          // before anything truncates or logs it.
+          turnError = new Error(redactOutbound(
+            `${TURN_FAILED_PREFIX} (${ev.subtype}): ${errors.join('; ') || 'no details given'}`,
+            'agent-turn-error',
+          ));
           throw turnError;
         }
         yield {
