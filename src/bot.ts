@@ -3,7 +3,7 @@ import path from 'path';
 import os from 'os';
 import { Api, Bot, Context, InlineKeyboard, InputFile, RawApi } from 'grammy';
 
-import { runAgent, runAgentWithRetry, UsageInfo, AgentProgressEvent, AgentToolPolicy } from './agent.js';
+import { runAgent, runAgentWithRetry, NEW_SESSION_NOTICE, AgentResult, UsageInfo, AgentProgressEvent, AgentToolPolicy } from './agent.js';
 import type {
   AskUserQuestionRequest,
   AskUserQuestionAnswer,
@@ -1129,6 +1129,8 @@ async function handleMessage(ctx: Context, message: string, forceVoiceReply = fa
       logger.info({ newSessionId: result.newSessionId }, 'Session saved');
     }
 
+    if (result.startedNewSession) await ctx.reply(NEW_SESSION_NOTICE).catch(() => {});
+
     let rawResponse = result.text?.trim() || 'Done.';
 
     // Exfiltration guard: scan for leaked secrets before sending to Telegram
@@ -2247,9 +2249,12 @@ async function processDashboardMessage(
       dashProvider,
       chatToolPolicyFor(dashProvider),
     );
-    const result = await runDash(sessionId).catch((err) => {
+    const result = await runDash(sessionId).catch(async (err): Promise<AgentResult> => {
       // The saved conversation is gone: start a new one and answer the message.
-      if (sessionId && err instanceof AgentError && err.category === 'session_missing') return runDash(undefined);
+      if (sessionId && err instanceof AgentError && err.category === 'session_missing') {
+        const fresh = await runDash(undefined);
+        return { ...fresh, startedNewSession: true };
+      }
       throw err;
     });
 
@@ -2267,6 +2272,10 @@ async function processDashboardMessage(
 
     if (result.newSessionId) {
       setSession(chatIdStr, result.newSessionId, AGENT_ID);
+    }
+
+    if (result.startedNewSession) {
+      emitChatEvent({ type: 'assistant_message', chatId: chatIdStr, content: NEW_SESSION_NOTICE, source: 'dashboard' });
     }
 
     const rawResponse = result.text?.trim() || 'Done.';

@@ -91,6 +91,7 @@ describe('missing saved conversation', () => {
     const result = await runAgentWithRetry('hi', 'old-1', noop, undefined, undefined, undefined, undefined, undefined, undefined, undefined, claudeProvider);
     expect(result.text).toBe('OK');
     expect(result.newSessionId).toContain('new-1');
+    expect(result.startedNewSession).toBe(true);
     expect(mockQuery).toHaveBeenCalledTimes(2);
     expect(mockQuery.mock.calls[0][0].options.resume).toBe('old-1');
     expect(mockQuery.mock.calls[1][0].options.resume).toBeUndefined();
@@ -139,6 +140,7 @@ describe('runAgentWithRetry', () => {
 
     const result = await runAgentWithRetry('hi', undefined, noop, undefined, undefined, undefined, undefined, undefined, undefined, undefined, claudeProvider);
     expect(result.text).toBe('Hello!');
+    expect(result.startedNewSession).toBeUndefined();
     expect(mockQuery).toHaveBeenCalledTimes(1);
   });
 

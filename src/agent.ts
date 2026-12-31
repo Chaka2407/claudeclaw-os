@@ -149,7 +149,13 @@ export interface AgentResult {
   newSessionId: string | undefined;
   usage: UsageInfo | null;
   aborted?: boolean;
+  /** The saved conversation was missing, so this answer came from a new one. */
+  startedNewSession?: boolean;
 }
+
+/** Shown to the user when a missing conversation was replaced by a new one. */
+export const NEW_SESSION_NOTICE =
+  'ℹ️ Your previous chat with this bot is no longer available, so I started a new one. Send /respin to bring back the recent messages.';
 
 function effortForMode(mode: ProviderRuntimeMode | undefined): 'low' | 'medium' | 'high' | 'max' | undefined {
   const normalized = mode?.toLowerCase().replace(/[\s-]+/g, '_');
@@ -409,6 +415,7 @@ export async function runAgentWithRetry(
   onAskUserQuestion?: AskUserQuestionResolver,
 ): Promise<AgentResult> {
   let lastError: AgentError | undefined;
+  let startedNewSession = false;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
@@ -418,7 +425,7 @@ export async function runAgentWithRetry(
           ? fallbackModels[Math.min(attempt - 1, fallbackModels.length - 1)]
           : model;
 
-      return await runAgent(
+      const result = await runAgent(
         message, sessionId, onTyping, onProgress,
         currentModel, abortController, onStreamText,
         mcpAllowlist,
@@ -426,12 +433,14 @@ export async function runAgentWithRetry(
         toolPolicy,
         onAskUserQuestion,
       );
+      return startedNewSession ? { ...result, startedNewSession } : result;
     } catch (err) {
       if (!(err instanceof AgentError)) throw err;
       // The saved conversation is gone: start a new one and answer the message.
       if (err.category === 'session_missing' && sessionId) {
         logger.warn({ sessionId }, 'Saved conversation missing, starting a new one');
         sessionId = undefined;
+        startedNewSession = true;
         attempt--;
         continue;
       }
