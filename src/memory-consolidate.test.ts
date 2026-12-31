@@ -5,6 +5,10 @@ vi.mock('./gemini.js', () => ({
   parseJsonResponse: vi.fn(),
 }));
 
+vi.mock('./memory-ingest.js', () => ({
+  extractViaClaude: vi.fn(),
+}));
+
 vi.mock('./db.js', () => ({
   getUnconsolidatedMemories: vi.fn(),
   saveConsolidationAtomic: vi.fn(() => 1),
@@ -19,7 +23,8 @@ vi.mock('./logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-import { runConsolidation } from './memory-consolidate.js';
+import { _resetConsolidationBackoff, runConsolidation } from './memory-consolidate.js';
+import { extractViaClaude } from './memory-ingest.js';
 import { generateContent, parseJsonResponse } from './gemini.js';
 import {
   getUnconsolidatedMemories,
@@ -27,7 +32,8 @@ import {
 } from './db.js';
 
 const mockGetUnconsolidated = vi.mocked(getUnconsolidatedMemories);
-const mockGenerateContent = vi.mocked(generateContent);
+const mockClaude = vi.mocked(extractViaClaude);
+const mockGemini = vi.mocked(generateContent);
 const mockParseJson = vi.mocked(parseJsonResponse);
 const mockSaveAtomic = vi.mocked(saveConsolidationAtomic);
 
@@ -56,6 +62,7 @@ function makeMemory(id: number, summary: string) {
 describe('runConsolidation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    _resetConsolidationBackoff();
   });
 
   // ── Skip conditions ───────────────────────────────────────────────
@@ -63,14 +70,14 @@ describe('runConsolidation', () => {
   it('skips when fewer than 2 unconsolidated memories', async () => {
     mockGetUnconsolidated.mockReturnValue([makeMemory(1, 'only one')]);
     await runConsolidation('chat1');
-    expect(mockGenerateContent).not.toHaveBeenCalled();
+    expect(mockClaude).not.toHaveBeenCalled();
     expect(mockSaveAtomic).not.toHaveBeenCalled();
   });
 
   it('skips when zero unconsolidated memories', async () => {
     mockGetUnconsolidated.mockReturnValue([]);
     await runConsolidation('chat1');
-    expect(mockGenerateContent).not.toHaveBeenCalled();
+    expect(mockClaude).not.toHaveBeenCalled();
   });
 
   // ── Successful consolidation ──────────────────────────────────────
@@ -91,7 +98,7 @@ describe('runConsolidation', () => {
         { from_id: 20, to_id: 30, relationship: 'part of morning routine' },
       ],
     };
-    mockGenerateContent.mockResolvedValue(JSON.stringify(consolidationResult));
+    mockClaude.mockResolvedValue(JSON.stringify(consolidationResult));
     mockParseJson.mockReturnValue(consolidationResult);
 
     await runConsolidation('chat1');
@@ -128,7 +135,7 @@ describe('runConsolidation', () => {
         { from_id: 10, to_id: 20, relationship: 'valid connection' },
       ],
     };
-    mockGenerateContent.mockResolvedValue(JSON.stringify(result));
+    mockClaude.mockResolvedValue(JSON.stringify(result));
     mockParseJson.mockReturnValue(result);
 
     await runConsolidation('chat1');
@@ -153,7 +160,7 @@ describe('runConsolidation', () => {
       insight: 'No clear pattern between these memories',
       connections: [],
     };
-    mockGenerateContent.mockResolvedValue(JSON.stringify(result));
+    mockClaude.mockResolvedValue(JSON.stringify(result));
     mockParseJson.mockReturnValue(result);
 
     await runConsolidation('chat1');
@@ -170,19 +177,20 @@ describe('runConsolidation', () => {
 
   // ── Error handling ────────────────────────────────────────────────
 
-  it('handles Gemini API failure gracefully', async () => {
+  it('handles model failure gracefully', async () => {
     const memories = [makeMemory(10, 'mem1'), makeMemory(20, 'mem2')];
     mockGetUnconsolidated.mockReturnValue(memories);
-    mockGenerateContent.mockRejectedValue(new Error('API timeout'));
+    mockClaude.mockRejectedValueOnce(new Error('API timeout'));
+    mockGemini.mockRejectedValueOnce(new Error('no credit'));
 
     await expect(runConsolidation('chat1')).resolves.not.toThrow();
     expect(mockSaveAtomic).not.toHaveBeenCalled();
   });
 
-  it('handles invalid Gemini response (null parse)', async () => {
+  it('handles invalid model response (null parse)', async () => {
     const memories = [makeMemory(10, 'mem1'), makeMemory(20, 'mem2')];
     mockGetUnconsolidated.mockReturnValue(memories);
-    mockGenerateContent.mockResolvedValue('garbage');
+    mockClaude.mockResolvedValue('garbage');
     mockParseJson.mockReturnValue(null);
 
     await runConsolidation('chat1');
@@ -194,7 +202,7 @@ describe('runConsolidation', () => {
     mockGetUnconsolidated.mockReturnValue(memories);
 
     const result = { summary: '', insight: 'insight', connections: [] };
-    mockGenerateContent.mockResolvedValue(JSON.stringify(result));
+    mockClaude.mockResolvedValue(JSON.stringify(result));
     mockParseJson.mockReturnValue(result);
 
     await runConsolidation('chat1');
@@ -206,7 +214,7 @@ describe('runConsolidation', () => {
     mockGetUnconsolidated.mockReturnValue(memories);
 
     const result = { summary: 'summary', insight: '', connections: [] };
-    mockGenerateContent.mockResolvedValue(JSON.stringify(result));
+    mockClaude.mockResolvedValue(JSON.stringify(result));
     mockParseJson.mockReturnValue(result);
 
     await runConsolidation('chat1');
@@ -221,7 +229,7 @@ describe('runConsolidation', () => {
 
     let resolveFirst!: (val: string) => void;
     const firstPromise = new Promise<string>((resolve) => { resolveFirst = resolve; });
-    mockGenerateContent.mockReturnValueOnce(firstPromise);
+    mockClaude.mockReturnValueOnce(firstPromise);
 
     const result = {
       summary: 'summary',
@@ -239,6 +247,51 @@ describe('runConsolidation', () => {
     await run1;
     await run2;
 
-    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+    expect(mockClaude).toHaveBeenCalledTimes(1);
+  });
+
+  // ── Provider choice and backoff ───────────────────────────────────
+
+  const good = { summary: 'summary', insight: 'insight', connections: [] };
+
+  it('uses Claude and leaves Gemini alone', async () => {
+    mockGetUnconsolidated.mockReturnValue([makeMemory(1, 'a'), makeMemory(2, 'b')]);
+    mockClaude.mockResolvedValueOnce('{}');
+    mockParseJson.mockReturnValueOnce(good);
+    await runConsolidation('chat1');
+    expect(mockSaveAtomic).toHaveBeenCalledTimes(1);
+    expect(mockGemini).not.toHaveBeenCalled();
+  });
+
+  it('falls back to Gemini when Claude throws', async () => {
+    mockGetUnconsolidated.mockReturnValue([makeMemory(1, 'a'), makeMemory(2, 'b')]);
+    mockClaude.mockRejectedValueOnce(new Error('down'));
+    mockGemini.mockResolvedValueOnce('{}');
+    mockParseJson.mockReturnValueOnce(good);
+    await runConsolidation('chat1');
+    expect(mockGemini).toHaveBeenCalledTimes(1);
+    expect(mockSaveAtomic).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits 6 hours after a failure, then tries again', async () => {
+    vi.useFakeTimers();
+    try {
+      mockGetUnconsolidated.mockReturnValue([makeMemory(1, 'a'), makeMemory(2, 'b')]);
+      mockClaude.mockRejectedValueOnce(new Error('down'));
+      mockGemini.mockRejectedValueOnce(new Error('no credit'));
+      await runConsolidation('chat1');
+      vi.advanceTimersByTime(5 * 60 * 60 * 1000);
+      await runConsolidation('chat1');
+      expect(mockClaude).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(61 * 60 * 1000);
+      mockClaude.mockResolvedValueOnce('{}');
+      mockParseJson.mockReturnValueOnce(good);
+      await runConsolidation('chat1');
+      expect(mockClaude).toHaveBeenCalledTimes(2);
+      expect(mockSaveAtomic).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

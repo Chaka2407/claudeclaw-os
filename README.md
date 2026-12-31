@@ -67,7 +67,7 @@ These are powerful but require extra API keys or services. Each one has its own 
 | **Voice input** | `GROQ_API_KEY` (free) | Transcribes your voice notes via Whisper |
 | **Voice output (cloud)** | ElevenLabs, Gradium, or Kokoro | Higher quality than macOS `say` |
 | **Video analysis** | `GOOGLE_API_KEY` | Gemini analyzes videos you send |
-| **Memory consolidation** | `GOOGLE_API_KEY` | Gemini detects patterns across conversations |
+| **Memory consolidation** | none extra | Claude Haiku detects patterns across conversations (Gemini is the fallback) |
 | **War Room (voice)** | `GOOGLE_API_KEY` + Python venv | Live voice boardroom with your agent team via Gemini Live (no Deepgram, no Cartesia) |
 | **War Room (text)** | none extra | Multi-agent text group chat with agent rail, `/standup`, `/discuss`, ad-hoc rosters, sticky-addressee follow-ups |
 | **Standup roster picker** | none extra | Drag-reorder, toggle, cap, and rotate `/standup` speakers from the dashboard |
@@ -1221,7 +1221,7 @@ Insights:
 
 A background process finds patterns across unconsolidated memories: themes, contradictions, and connections. When a newer memory contradicts an older one, the older memory is superseded (importance reduced, marked as outdated). Consolidation insights surface in the memory context block.
 
-Requires `GOOGLE_API_KEY` in your `.env` (Gemini Flash, costs ~$0.03/day).
+Runs on Claude Haiku through your existing login. If that fails and `GOOGLE_API_KEY` is set, it falls back to Gemini Flash. After a failure it waits 6 hours before retrying.
 
 ### Commands
 

@@ -6,6 +6,7 @@ import {
 } from './db.js';
 import { embedText } from './embeddings.js';
 import { logger } from './logger.js';
+import { extractViaClaude } from './memory-ingest.js';
 
 interface ConsolidationResult {
   summary: string;
@@ -51,6 +52,31 @@ If memories are unrelated, still summarize but note they cover different topics.
 // Guard against overlapping consolidation runs (keyed by chatId)
 const consolidatingChats = new Set<string>();
 
+// After a failure, wait before trying the same memories again. The caller runs
+// every 30 minutes, so a persistent failure would otherwise spend a model call
+// and log an error 48 times a day.
+const FAILURE_BACKOFF_MS = 6 * 60 * 60 * 1000;
+const CONSOLIDATION_TIMEOUT_MS = 60_000;
+const retryAfter = new Map<string, number>();
+
+/** Test hook: forget any failure backoff. */
+export function _resetConsolidationBackoff(): void {
+  retryAfter.clear();
+}
+
+/** Selected provider (Claude Haiku) first, Gemini as fallback, as in memory-ingest. */
+async function generateConsolidation(prompt: string): Promise<string> {
+  try {
+    return await extractViaClaude(prompt, CONSOLIDATION_TIMEOUT_MS);
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : err },
+      'selected-provider consolidation failed; falling back to Gemini',
+    );
+    return generateContent(prompt);
+  }
+}
+
 /**
  * Run consolidation for a given chat. Finds patterns across unconsolidated
  * memories and creates synthesis records. Safe to call frequently; it's
@@ -59,6 +85,11 @@ const consolidatingChats = new Set<string>();
 export async function runConsolidation(chatId: string): Promise<void> {
   if (consolidatingChats.has(chatId)) {
     logger.debug({ chatId }, 'Consolidation already running for this chat, skipping');
+    return;
+  }
+
+  if (Date.now() < (retryAfter.get(chatId) ?? 0)) {
+    logger.debug({ chatId }, 'Consolidation failed recently, waiting before retry');
     return;
   }
 
@@ -71,7 +102,7 @@ export async function runConsolidation(chatId: string): Promise<void> {
       return;
     }
 
-    // Format memories for Gemini
+    // Format memories for the model
     const memoriesJson = memories.map((m) => ({
       id: m.id,
       summary: m.summary,
@@ -86,11 +117,12 @@ export async function runConsolidation(chatId: string): Promise<void> {
       JSON.stringify(memoriesJson, null, 2),
     );
 
-    const raw = await generateContent(prompt);
+    const raw = await generateConsolidation(prompt);
     const result = parseJsonResponse<ConsolidationResult>(raw);
 
     if (!result || !result.summary || !result.insight) {
       logger.warn({ raw: raw.slice(0, 200) }, 'Consolidation produced invalid result');
+      retryAfter.set(chatId, Date.now() + FAILURE_BACKOFF_MS);
       return;
     }
 
@@ -165,6 +197,7 @@ export async function runConsolidation(chatId: string): Promise<void> {
       'Consolidation complete',
     );
   } catch (err) {
+    retryAfter.set(chatId, Date.now() + FAILURE_BACKOFF_MS);
     logger.error({ err }, 'Consolidation failed');
   } finally {
     consolidatingChats.delete(chatId);
