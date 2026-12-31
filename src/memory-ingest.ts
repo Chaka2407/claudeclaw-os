@@ -5,6 +5,7 @@ import { logger } from './logger.js';
 import { readEnvFile } from './env.js';
 import { getScrubbedSdkEnv } from './security.js';
 import { EngineFactory } from './agent-engine/index.js';
+import { requireEnabled } from './kill-switches.js';
 import { defaultModelForProvider, getSelectedProviderConfig } from './active-provider.js';
 
 // Callback for notifying when a high-importance memory is created.
@@ -36,6 +37,9 @@ function isQuotaError(err: unknown): boolean {
  * before — keeps the contract identical to generateContent().
  */
 export async function extractViaClaude(prompt: string, timeoutMs = 15_000): Promise<string> {
+  // Same kill switch as every other model call, checked before reading secrets.
+  requireEnabled('LLM_SPAWN_ENABLED');
+
   const secrets = readEnvFile(['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']);
   const env = getScrubbedSdkEnv(secrets);
   const provider = getSelectedProviderConfig();

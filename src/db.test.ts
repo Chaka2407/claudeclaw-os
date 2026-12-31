@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
@@ -21,6 +21,7 @@ import {
   getRecentHighImportanceMemories,
   touchMemory,
   decayMemories,
+  decayMemoriesIfDue,
   getUnconsolidatedMemories,
   saveConsolidation,
   markMemoriesConsolidated,
@@ -280,6 +281,29 @@ describe('database', () => {
 
       const after = getRecentMemories('chat1', 1)[0];
       expect(after.salience).toBe(before.salience);
+    });
+  });
+
+  describe('decayMemoriesIfDue', () => {
+    it('ages memories once a day, no matter how often the bot restarts', () => {
+      vi.useFakeTimers();
+      try {
+        const HOUR = 60 * 60 * 1000;
+        saveStructuredMemory('chat1', 'raw', 'old memory', [], [], 0.7);
+        const salience = () => getRecentMemories('chat1', 1)[0].salience;
+        vi.setSystemTime(Date.now() + 72 * HOUR);
+
+        expect(decayMemoriesIfDue()).toBe(false); // first run only records the time
+        for (let i = 0; i < 5; i++) expect(decayMemoriesIfDue()).toBe(false);
+        expect(salience()).toBe(1);
+
+        vi.setSystemTime(Date.now() + 24 * HOUR);
+        expect(decayMemoriesIfDue()).toBe(true);
+        expect(decayMemoriesIfDue()).toBe(false);
+        expect(salience()).toBeCloseTo(0.98, 5);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

@@ -9,7 +9,7 @@ vi.mock('./db.js', () => ({
   touchMemory: vi.fn(),
   penalizeMemory: vi.fn(),
   batchUpdateMemoryRelevance: vi.fn(),
-  decayMemories: vi.fn(),
+  decayMemoriesIfDue: vi.fn(),
   logConversationTurn: vi.fn(),
   pruneConversationLog: vi.fn(),
   pruneWaMessages: vi.fn(() => ({ messages: 0, outbox: 0, map: 0 })),
@@ -44,7 +44,7 @@ import {
   getRecentHighImportanceMemories,
   getMemoryRecallMode,
   touchMemory,
-  decayMemories,
+  decayMemoriesIfDue,
   logConversationTurn,
   searchConsolidations,
   getRecentConsolidations,
@@ -55,7 +55,7 @@ import { ingestConversationTurn } from './memory-ingest.js';
 const mockSearchMemories = vi.mocked(searchMemories);
 const mockGetRecentHighImportance = vi.mocked(getRecentHighImportanceMemories);
 const mockTouchMemory = vi.mocked(touchMemory);
-const mockDecayMemories = vi.mocked(decayMemories);
+const mockDecayIfDue = vi.mocked(decayMemoriesIfDue);
 const mockLogConversationTurn = vi.mocked(logConversationTurn);
 const mockSearchConsolidations = vi.mocked(searchConsolidations);
 const mockGetRecentConsolidations = vi.mocked(getRecentConsolidations);
@@ -298,8 +298,8 @@ describe('runDecaySweep', () => {
     vi.clearAllMocks();
   });
 
-  it('calls decayMemories once', () => {
+  it('calls decayMemoriesIfDue once', () => {
     runDecaySweep();
-    expect(mockDecayMemories).toHaveBeenCalledOnce();
+    expect(mockDecayIfDue).toHaveBeenCalledOnce();
   });
 });

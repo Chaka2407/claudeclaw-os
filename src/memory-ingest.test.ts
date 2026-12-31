@@ -41,6 +41,10 @@ vi.mock('./env.js', () => ({
   readEnvFile: vi.fn(() => ({})),
 }));
 
+vi.mock('./kill-switches.js', () => ({
+  requireEnabled: vi.fn(),
+}));
+
 vi.mock('./db.js', () => ({
   saveStructuredMemoryAtomic: vi.fn(() => 1),
   getMemoriesWithEmbeddings: vi.fn(() => []),
@@ -55,7 +59,9 @@ vi.mock('./logger.js', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-import { ingestConversationTurn } from './memory-ingest.js';
+import { extractViaClaude, ingestConversationTurn } from './memory-ingest.js';
+import { EngineFactory } from './agent-engine/index.js';
+import { requireEnabled } from './kill-switches.js';
 import { generateContent, parseJsonResponse } from './gemini.js';
 import { saveStructuredMemoryAtomic } from './db.js';
 
@@ -340,5 +346,14 @@ describe('ingestConversationTurn', () => {
     // The prompt should contain the truncated message, not the full 5000 chars
     expect(promptArg).not.toContain('x'.repeat(3000));
     expect(promptArg).toContain('x'.repeat(2000));
+  });
+});
+
+describe('extractViaClaude', () => {
+  it('starts no model while the kill switch is off', async () => {
+    vi.mocked(EngineFactory.forProvider).mockClear();
+    vi.mocked(requireEnabled).mockImplementationOnce(() => { throw new Error('disabled'); });
+    await expect(extractViaClaude('x')).rejects.toThrow('disabled');
+    expect(EngineFactory.forProvider).not.toHaveBeenCalled();
   });
 });

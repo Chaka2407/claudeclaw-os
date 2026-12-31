@@ -1131,6 +1131,24 @@ export function decayMemories(): void {
   db.prepare('DELETE FROM memories WHERE salience < 0.05 AND pinned = 0').run();
 }
 
+const LAST_DECAY_KEY = 'memory_last_decay_at';
+/** Slightly under 24h so a daily timer never lands just short of the limit. */
+const DECAY_INTERVAL_MS = 23 * 60 * 60 * 1000;
+
+/**
+ * Run decayMemories at most once a day, however often the process restarts.
+ * The rates are per day, but the sweep also runs at startup, so without this
+ * every restart ages all memories by an extra day. The first call only records
+ * the time. Returns true if memories were decayed.
+ */
+export function decayMemoriesIfDue(now: number = Date.now()): boolean {
+  const last = Number(getDashboardSetting(LAST_DECAY_KEY));
+  if (last > 0 && now - last < DECAY_INTERVAL_MS) return false;
+  if (last > 0) decayMemories();
+  setDashboardSetting(LAST_DECAY_KEY, String(now));
+  return last > 0;
+}
+
 export function pinMemory(memoryId: number): void {
   db.prepare('UPDATE memories SET pinned = 1 WHERE id = ?').run(memoryId);
 }

@@ -9,6 +9,10 @@ vi.mock('./memory-ingest.js', () => ({
   extractViaClaude: vi.fn(),
 }));
 
+vi.mock('./kill-switches.js', () => ({
+  isEnabled: vi.fn(() => true),
+}));
+
 vi.mock('./db.js', () => ({
   getUnconsolidatedMemories: vi.fn(),
   saveConsolidationAtomic: vi.fn(() => 1),
@@ -25,6 +29,7 @@ vi.mock('./logger.js', () => ({
 
 import { _resetConsolidationBackoff, runConsolidation } from './memory-consolidate.js';
 import { extractViaClaude } from './memory-ingest.js';
+import { isEnabled } from './kill-switches.js';
 import { generateContent, parseJsonResponse } from './gemini.js';
 import {
   getUnconsolidatedMemories,
@@ -261,6 +266,19 @@ describe('runConsolidation', () => {
     await runConsolidation('chat1');
     expect(mockSaveAtomic).toHaveBeenCalledTimes(1);
     expect(mockGemini).not.toHaveBeenCalled();
+  });
+
+  it('calls no model while the kill switch is off, and resumes straight after', async () => {
+    mockGetUnconsolidated.mockReturnValue([makeMemory(1, 'a'), makeMemory(2, 'b')]);
+    vi.mocked(isEnabled).mockReturnValueOnce(false);
+    await runConsolidation('chat1');
+    expect(mockClaude).not.toHaveBeenCalled();
+    expect(mockGemini).not.toHaveBeenCalled();
+
+    mockClaude.mockResolvedValueOnce('{}');
+    mockParseJson.mockReturnValueOnce(good);
+    await runConsolidation('chat1');
+    expect(mockSaveAtomic).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to Gemini when Claude throws', async () => {

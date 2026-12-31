@@ -5,6 +5,7 @@ import {
   saveConsolidationEmbedding,
 } from './db.js';
 import { embedText } from './embeddings.js';
+import { isEnabled } from './kill-switches.js';
 import { logger } from './logger.js';
 import { extractViaClaude } from './memory-ingest.js';
 
@@ -87,6 +88,9 @@ export async function runConsolidation(chatId: string): Promise<void> {
     logger.debug({ chatId }, 'Consolidation already running for this chat, skipping');
     return;
   }
+
+  // Paused by the operator: not a failure, so no fallback and no backoff.
+  if (!isEnabled('LLM_SPAWN_ENABLED')) return;
 
   if (Date.now() < (retryAfter.get(chatId) ?? 0)) {
     logger.debug({ chatId }, 'Consolidation failed recently, waiting before retry');

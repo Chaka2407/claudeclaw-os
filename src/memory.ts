@@ -1,7 +1,7 @@
 import { agentObsidianConfig, GOOGLE_API_KEY, MEMORY_NUDGE_INTERVAL_TURNS, MEMORY_NUDGE_INTERVAL_HOURS } from './config.js';
 import {
   batchUpdateMemoryRelevance,
-  decayMemories,
+  decayMemoriesIfDue,
   getConsolidationsWithEmbeddings,
   getLastMemorySaveTime,
   getOtherAgentActivity,
@@ -294,7 +294,7 @@ export function saveConversationTurn(
  * conversations that must not persist on disk indefinitely.
  */
 export function runDecaySweep(): void {
-  decayMemories();
+  decayMemoriesIfDue();
   pruneConversationLog(500);
 
   // Enforce 3-day retention on messaging data
