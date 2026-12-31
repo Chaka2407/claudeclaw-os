@@ -19,8 +19,9 @@ const PATTERNS: Array<{ type: string; regex: RegExp }> = [
   { type: 'anthropic_key', regex: /sk-ant-[A-Za-z0-9_-]{20,}/g },
 
   // Generic SK keys: sk- followed by 20+ alphanumeric/dash chars
-  // (must not start with sk-ant- to avoid double-matching Anthropic keys)
-  { type: 'generic_sk_key', regex: /sk-(?!ant-)[A-Za-z0-9_-]{20,}/g },
+  // (must not start with sk-ant- to avoid double-matching Anthropic keys, and
+  // must not sit inside a word, or slugs like "task-management-notes" match)
+  { type: 'generic_sk_key', regex: /(?<![A-Za-z0-9])sk-(?!ant-)[A-Za-z0-9_-]{20,}/g },
 
   // Slack tokens: xoxb- or xoxp- followed by alphanumeric/dash chars
   { type: 'slack_token', regex: /xox[bp]-[A-Za-z0-9-]+/g },

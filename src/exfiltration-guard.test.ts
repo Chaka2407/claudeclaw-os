@@ -21,6 +21,10 @@ describe('scanForSecrets', () => {
     expect(matches[0].type).toBe('generic_sk_key');
   });
 
+  it('does not match sk- inside ordinary hyphenated words', () => {
+    expect(scanForSecrets('see task-management-workflow-notes and risk-assessment-for-clients')).toHaveLength(0);
+  });
+
   // ── Slack tokens ───────────────────────────────────────────────────
 
   it('detects xoxb- Slack bot token', () => {

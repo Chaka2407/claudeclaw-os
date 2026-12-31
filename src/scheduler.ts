@@ -22,6 +22,7 @@ import { runAgent } from './agent.js';
 import { formatForTelegram, splitMessage } from './bot.js';
 import { getSelectedProviderConfig } from './active-provider.js';
 import { evaluateAcceptance } from './acceptance.js';
+import { redactOutbound } from './outbound-redaction.js';
 
 type Sender = (text: string) => Promise<void>;
 
@@ -71,7 +72,8 @@ export function initScheduler(send: Sender, agentId = 'main'): void {
   if (!ALLOWED_CHAT_ID) {
     logger.warn('ALLOWED_CHAT_ID not set — scheduler will not send results');
   }
-  sender = send;
+  // Backstop: everything the scheduler sends passes the leak filter.
+  sender = (text) => send(redactOutbound(text, 'scheduler'));
   schedulerAgentId = agentId;
 
   // Recover tasks stuck in 'running' from a previous crash
@@ -150,7 +152,9 @@ async function runDueTasks(): Promise<void> {
           return;
         }
 
-        const text = result.text?.trim() || 'Task completed with no output.';
+        // Redact before splitting (a chunk boundary could cut a key in half) and
+        // before the text is stored in the DB, conversation log or memory.
+        const text = redactOutbound(result.text?.trim() || 'Task completed with no output.', 'scheduled-task');
 
         // [SILENT]: the agent finished but asked to stay quiet (polling task,
         // nothing happened). Record the run, deliver nothing, skip session log
@@ -194,7 +198,7 @@ async function runDueTasks(): Promise<void> {
         logger.info({ taskId: task.id, nextRun }, 'Task complete, next run scheduled');
       } catch (err) {
         clearTimeout(timeout);
-        const errMsg = err instanceof Error ? err.message : String(err);
+        const errMsg = redactOutbound(err instanceof Error ? err.message : String(err), 'task-error');
         updateTaskAfterRun(task.id, nextRun, errMsg.slice(0, 500), 'failed');
 
         logger.error({ err, taskId: task.id }, 'Scheduled task failed');
@@ -271,7 +275,9 @@ async function runDueMissionTasks(): Promise<void> {
           }
         }
       } else {
-        const text = result.text?.trim() || 'Task completed with no output.';
+        // Redact before splitting (a chunk boundary could cut a key in half) and
+        // before the text is stored in the DB, conversation log or memory.
+        const text = redactOutbound(result.text?.trim() || 'Task completed with no output.', 'mission-task');
         completeMissionTask(mission.id, text, 'completed');
         logger.info({ missionId: mission.id }, 'Mission task completed');
 
@@ -298,7 +304,7 @@ async function runDueMissionTasks(): Promise<void> {
     } catch (err) {
       clearTimeout(timeout);
       clearInterval(cancelPoll);
-      const errMsg = err instanceof Error ? err.message : String(err);
+      const errMsg = redactOutbound(err instanceof Error ? err.message : String(err), 'task-error');
       if (cancelledByUser) {
         logger.info({ missionId: mission.id }, 'Mission task cancelled by user (threw on abort)');
       } else {

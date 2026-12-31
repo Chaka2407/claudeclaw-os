@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderConfig } from './provider.js';
-import { claimNextMissionTask, completeMissionTask, getDueTasks, updateTaskAfterRun } from './db.js';
+import { claimNextMissionTask, completeMissionTask, getDueTasks, logConversationTurn, updateTaskAfterRun } from './db.js';
 import { runAgent } from './agent.js';
 import { messageQueue } from './message-queue.js';
 
@@ -18,6 +18,8 @@ vi.mock('./config.js', () => ({
   agentDefaultModel: undefined,
   agentProvider: state.provider,
   DEFAULT_TIMEZONE: 'UTC',
+  EXFILTRATION_GUARD_ENABLED: true,
+  PROTECTED_ENV_VARS: ['CLAUDE_CODE_OAUTH_TOKEN'],
 }));
 
 vi.mock('./logger.js', () => ({
@@ -27,6 +29,8 @@ vi.mock('./logger.js', () => ({
     error: vi.fn(),
   },
 }));
+
+vi.mock('./env.js', () => ({ readEnvFile: vi.fn(() => ({})) }));
 
 vi.mock('./message-queue.js', () => ({
   messageQueue: {
@@ -108,5 +112,39 @@ describe('scheduler provider selection', () => {
     const sent = send.mock.calls.map((c) => c[0]);
     expect(sent.some((t) => t.includes('Task failed: "daily briefing'))).toBe(true);
     expect(sent.some((t) => t.includes('Mission task failed: "My mission"'))).toBe(true);
+  });
+
+  it('redacts leaked keys from task output, stored results and error alerts', async () => {
+    const { initScheduler } = await import('./scheduler.js');
+    const key = 'sk-ant-oat01-' + 'FAKEfake1234'.repeat(6);
+    vi.mocked(updateTaskAfterRun).mockClear();
+    vi.mocked(completeMissionTask).mockClear();
+    vi.mocked(logConversationTurn).mockClear();
+    state.dueTasks = [
+      { id: 'cron-1', prompt: 'daily briefing', schedule: '0 8 * * 1-5' },
+      { id: 'cron-2', prompt: 'other', schedule: '0 8 * * 1-5' },
+    ];
+    vi.mocked(runAgent)
+      .mockResolvedValueOnce({ text: `cron ${key} end`, newSessionId: undefined, usage: null })
+      .mockRejectedValueOnce(new Error(`boom ${key}`))
+      .mockResolvedValueOnce({ text: `mission ${key} end`, newSessionId: undefined, usage: null });
+    vi.mocked(claimNextMissionTask).mockReturnValueOnce({ id: 'm1', title: 'My mission', prompt: 'x' } as never);
+    const send = vi.fn(async (_text: string) => {});
+    initScheduler(send, 'main');
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const fn of state.enqueued.slice(0, 3)) await fn();
+
+    const sent = send.mock.calls.map((c) => c[0]);
+    expect(sent).toContain('cron [REDACTED] end');
+    expect(sent).toContain('mission [REDACTED] end');
+    expect(sent.some((t) => t.includes('boom [REDACTED]'))).toBe(true);
+    const stored = JSON.stringify([
+      vi.mocked(updateTaskAfterRun).mock.calls,
+      vi.mocked(completeMissionTask).mock.calls,
+      vi.mocked(logConversationTurn).mock.calls,
+      sent,
+    ]);
+    expect(stored).not.toContain('sk-ant-');
   });
 });
