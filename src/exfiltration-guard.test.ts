@@ -25,6 +25,31 @@ describe('scanForSecrets', () => {
     expect(scanForSecrets('see task-management-workflow-notes and risk-assessment-for-clients')).toHaveLength(0);
   });
 
+  it('ignores slugs containing dates', () => {
+    expect(scanForSecrets('task-review-notes-2026-12-30-final')).toHaveLength(0);
+  });
+
+  it('still detects sk- keys with a letter directly before them', () => {
+    const key = 'sk-proj-abc123DEF456ghi789jkl012';
+    for (const prefix of ['\\n', '%3D', 'key', '\\t']) {
+      const text = prefix + key;
+      expect(redactSecrets(text, scanForSecrets(text))).toBe(prefix + '[REDACTED]');
+    }
+  });
+
+  it('detects raw protected values that no pattern covers', () => {
+    for (const value of ['123456789:AAfakeTelegram_token-value', 'gsk_fakeGroqValue1234567890', 'AIzaFakeGoogleValue1234567890']) {
+      const text = `a ${value} b`;
+      expect(redactSecrets(text, scanForSecrets(text, [value]))).toBe('a [REDACTED] b');
+    }
+  });
+
+  it('merges overlapping matches without leaving fragments', () => {
+    const value = 'prefix.sk-proj-abc123DEF456ghi789jkl.suffix';
+    const text = `a ${value} b`;
+    expect(redactSecrets(text, scanForSecrets(text, [value]))).toBe('a [REDACTED] b');
+  });
+
   // ── Slack tokens ───────────────────────────────────────────────────
 
   it('detects xoxb- Slack bot token', () => {

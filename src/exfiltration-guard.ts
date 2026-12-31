@@ -19,9 +19,9 @@ const PATTERNS: Array<{ type: string; regex: RegExp }> = [
   { type: 'anthropic_key', regex: /sk-ant-[A-Za-z0-9_-]{20,}/g },
 
   // Generic SK keys: sk- followed by 20+ alphanumeric/dash chars
-  // (must not start with sk-ant- to avoid double-matching Anthropic keys, and
-  // must not sit inside a word, or slugs like "task-management-notes" match)
-  { type: 'generic_sk_key', regex: /(?<![A-Za-z0-9])sk-(?!ant-)[A-Za-z0-9_-]{20,}/g },
+  // (must not start with sk-ant- to avoid double-matching Anthropic keys).
+  // Slugs like "task-management-notes" are filtered out by isWordSlug below.
+  { type: 'generic_sk_key', regex: /sk-(?!ant-)[A-Za-z0-9_-]{20,}/g },
 
   // Slack tokens: xoxb- or xoxp- followed by alphanumeric/dash chars
   { type: 'slack_token', regex: /xox[bp]-[A-Za-z0-9-]+/g },
@@ -43,11 +43,23 @@ const PATTERNS: Array<{ type: string; regex: RegExp }> = [
 const GIT_SHA_PREFIX = /(?:commit |tree |parent |object |[0-9a-f]{40}\.\.)/;
 
 /**
+ * True when an `sk-` match is really the middle of a hyphenated word
+ * ("task-management-notes-2026"). Requires BOTH a letter before it and a body
+ * made only of plain lowercase words or plain numbers. The preceding letter
+ * alone is not enough: an escaped newline or URL encoding ("\\nsk-...",
+ * "%3Dsk-...") also puts a letter in front of a real key.
+ */
+function isWordSlug(text: string, index: number, match: string): boolean {
+  if (!/[A-Za-z]/.test(text[index - 1] ?? '')) return false;
+  return match.slice(3).split(/[-_]/).every((part) => /^(?:[a-z]{0,19}|[0-9]{1,8})$/.test(part));
+}
+
+/**
  * Scan text for leaked secrets and credentials.
  *
  * @param text         The text to scan
  * @param protectedValues  Optional array of sensitive env values to check
- *                         (both base64-encoded and URL-encoded variants)
+ *                         (raw, base64-encoded and URL-encoded variants)
  * @returns Array of matches found, empty if clean
  */
 export function scanForSecrets(text: string, protectedValues?: string[]): SecretMatch[] {
@@ -60,6 +72,7 @@ export function scanForSecrets(text: string, protectedValues?: string[]): Secret
     regex.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = regex.exec(text)) !== null) {
+      if (type === 'generic_sk_key' && isWordSlug(text, m.index, m[0])) continue;
       const key = `${m.index}:${m[0].length}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -94,12 +107,13 @@ export function scanForSecrets(text: string, protectedValues?: string[]): Secret
     }
   }
 
-  // Check protected env values (base64 and URL-encoded variants)
+  // Check protected env values (raw, base64 and URL-encoded variants)
   if (protectedValues) {
     for (const value of protectedValues) {
       if (value.length <= 8) continue;
 
       const variants: Array<{ encoded: string; label: string }> = [
+        { encoded: value, label: 'raw' },
         { encoded: Buffer.from(value).toString('base64'), label: 'base64' },
         { encoded: encodeURIComponent(value), label: 'url_encoded' },
       ];
@@ -135,20 +149,24 @@ export function scanForSecrets(text: string, protectedValues?: string[]): Secret
 /**
  * Replace each matched secret in the text with [REDACTED].
  *
- * Processes matches from end to start so positions remain valid.
+ * Overlapping matches are merged first (a raw env value can overlap a pattern
+ * match), then processed from end to start so positions remain valid.
  */
 export function redactSecrets(text: string, matches: SecretMatch[]): string {
   if (matches.length === 0) return text;
 
-  // Sort descending by position so replacements don't shift indices
-  const sorted = [...matches].sort((a, b) => b.position - a.position);
-  let result = text;
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const m of [...matches].sort((a, b) => a.position - b.position)) {
+    const end = m.position + m.length;
+    const last = ranges[ranges.length - 1];
+    if (last && m.position < last.end) last.end = Math.max(last.end, end);
+    else ranges.push({ start: m.position, end });
+  }
 
-  for (const match of sorted) {
-    result =
-      result.slice(0, match.position) +
-      '[REDACTED]' +
-      result.slice(match.position + match.length);
+  // Replace from the end so earlier positions don't shift
+  let result = text;
+  for (const { start, end } of ranges.reverse()) {
+    result = result.slice(0, start) + '[REDACTED]' + result.slice(end);
   }
 
   return result;
