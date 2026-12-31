@@ -1122,13 +1122,16 @@ export function decayMemories(): void {
     END
     WHERE created_at < ? AND pinned = 0
   `).run(oneDayAgo);
+  // Only bulk vault imports expire: they are copies of notes the vault still
+  // holds. Everything learned in conversation is kept, because the boost that
+  // used to keep useful memories alive depends on Gemini and can silently stop.
   // Clear superseded_by references pointing to memories we're about to delete,
   // otherwise the FOREIGN KEY constraint on superseded_by -> memories(id) fails.
   db.prepare(`
     UPDATE memories SET superseded_by = NULL
-    WHERE superseded_by IN (SELECT id FROM memories WHERE salience < 0.05 AND pinned = 0)
+    WHERE superseded_by IN (SELECT id FROM memories WHERE salience < 0.05 AND pinned = 0 AND source = 'obsidian')
   `).run();
-  db.prepare('DELETE FROM memories WHERE salience < 0.05 AND pinned = 0').run();
+  db.prepare("DELETE FROM memories WHERE salience < 0.05 AND pinned = 0 AND source = 'obsidian'").run();
 }
 
 const LAST_DECAY_KEY = 'memory_last_decay_at';

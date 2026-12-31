@@ -1189,6 +1189,8 @@ Each memory also gets a vector embedding for semantic search.
 | Below 0.5 | Not saved (filtered at extraction) | n/a | n/a |
 | Pinned | Anything you mark as permanent | No decay | Forever |
 
+Only memories bulk-imported from an Obsidian vault are deleted once they fade below 0.05. Memories learned in conversation keep fading but are never deleted.
+
 Memories that are actually useful in conversations get a salience boost (+0.1 per use). Memories that surface but aren't relevant get penalized (-0.05). This feedback loop means the system learns what matters over time.
 
 ### Layer 3. Five-layer context injection

@@ -284,6 +284,21 @@ describe('database', () => {
     });
   });
 
+  describe('expiry', () => {
+    it('deletes faded vault imports but keeps faded conversation memories', () => {
+      vi.useFakeTimers();
+      try {
+        const kept = saveStructuredMemory('chat1', 'raw', 'learned in chat', [], [], 0.7, 'conversation');
+        saveStructuredMemory('chat1', 'raw', 'imported note', [], [], 0.7, 'obsidian');
+        vi.setSystemTime(Date.now() + 72 * 60 * 60 * 1000);
+        for (let i = 0; i < 200; i++) decayMemories(); // 0.98^200 is about 0.018
+        expect(getRecentMemories('chat1', 10).map((m) => m.id)).toEqual([kept]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('decayMemoriesIfDue', () => {
     it('ages memories once a day, no matter how often the bot restarts', () => {
       vi.useFakeTimers();
