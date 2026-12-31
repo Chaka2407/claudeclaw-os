@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('./config.js', () => ({
   AGENT_MAX_TURNS: 30,
+  DEFAULT_TIMEZONE: 'America/New_York',
   PROJECT_ROOT: '/tmp/test',
   agentCwd: undefined,
   agentProvider: state.activeProvider,

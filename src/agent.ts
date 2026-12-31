@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import { AGENT_MAX_TURNS, PROJECT_ROOT, agentCwd, agentSystemPrompt } from './config.js';
+import { AGENT_MAX_TURNS, DEFAULT_TIMEZONE, PROJECT_ROOT, agentCwd, agentSystemPrompt } from './config.js';
 import { readEnvFile } from './env.js';
 import { classifyError, AgentError } from './errors.js';
 import { logger } from './logger.js';
@@ -187,6 +187,21 @@ function thinkingForMode(
  * @param onProgress Called when sub-agents start/complete — sends status updates to Telegram
  */
 /**
+ * Prefix a prompt with the current local time. Sessions stay open for days, so
+ * without this the agent guesses "today" from old messages. Prompts starting
+ * with "/" are left alone so slash commands still resolve.
+ */
+export function withCurrentTime(message: string, now: Date = new Date()): string {
+  if (message.trimStart().startsWith('/')) return message;
+  const stamp = new Intl.DateTimeFormat('en-CA', {
+    timeZone: DEFAULT_TIMEZONE,
+    weekday: 'long', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now).reduce<Record<string, string>>((acc, p) => ({ ...acc, [p.type]: p.value }), {});
+  return `[Current date and time: ${stamp.weekday} ${stamp.year}-${stamp.month}-${stamp.day} ${stamp.hour}:${stamp.minute} ${DEFAULT_TIMEZONE}]\n\n${message}`;
+}
+
+/**
  * Per-turn tool restriction passed by chat call sites. Mission tasks and
  * scheduled jobs should leave this undefined so they keep full tool access.
  */
@@ -257,7 +272,7 @@ export async function runAgent(
 
     const engine = EngineFactory.forProvider(provider);
     for await (const event of engine.invoke({
-      prompt: message,
+      prompt: withCurrentTime(message),
       provider,
       sessionId: providerSessionId,
       cwd: agentCwd ?? PROJECT_ROOT,
@@ -413,6 +428,13 @@ export async function runAgentWithRetry(
       );
     } catch (err) {
       if (!(err instanceof AgentError)) throw err;
+      // The saved conversation is gone: start a new one and answer the message.
+      if (err.category === 'session_missing' && sessionId) {
+        logger.warn({ sessionId }, 'Saved conversation missing, starting a new one');
+        sessionId = undefined;
+        attempt--;
+        continue;
+      }
       lastError = err;
 
       // Don't retry non-retryable errors or if aborted

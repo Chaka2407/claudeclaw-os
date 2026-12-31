@@ -2235,9 +2235,9 @@ async function processDashboardMessage(
     }, AGENT_TIMEOUT_MS);
 
     const dashProvider = activeProvider();
-    const result = await runAgent(
+    const runDash = (sid: string | undefined) => runAgent(
       fullMessage,
-      sessionId,
+      sid,
       () => {}, // no typing action for dashboard
       onProgress,
       agentDefaultModel,
@@ -2247,6 +2247,11 @@ async function processDashboardMessage(
       dashProvider,
       chatToolPolicyFor(dashProvider),
     );
+    const result = await runDash(sessionId).catch((err) => {
+      // The saved conversation is gone: start a new one and answer the message.
+      if (sessionId && err instanceof AgentError && err.category === 'session_missing') return runDash(undefined);
+      throw err;
+    });
 
     clearTimeout(dashTimeout);
     setActiveAbort(chatIdStr, null);

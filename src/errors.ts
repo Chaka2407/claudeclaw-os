@@ -6,6 +6,11 @@
  * "Something went wrong."
  */
 
+import { redactSecrets, scanForSecrets } from './exfiltration-guard.js';
+
+/** Marks a turn that Claude itself reported as failed (vs. a transport error). */
+export const TURN_FAILED_PREFIX = 'Agent turn failed';
+
 export type ErrorCategory =
   | 'auth'
   | 'rate_limit'
@@ -15,6 +20,7 @@ export type ErrorCategory =
   | 'network'
   | 'billing'
   | 'overloaded'
+  | 'session_missing'
   | 'unknown';
 
 export interface ErrorRecovery {
@@ -155,6 +161,31 @@ export function classifyError(err: unknown, contextTokens?: number): AgentError 
 
   const raw = err instanceof Error ? err : new Error(String(err));
   const text = raw.message;
+
+  // The saved conversation no longer exists on disk (Claude Code prunes old
+  // transcripts). Callers can answer by starting over without a session.
+  if (/No conversation found with session ID/i.test(text)) {
+    return new AgentError('session_missing', {
+      shouldRetry: false,
+      shouldNewChat: true,
+      shouldSwitchModel: false,
+      retryAfterMs: 0,
+      userMessage: 'The previous conversation no longer exists. Use /newchat to start fresh.',
+    }, raw);
+  }
+
+  // Claude ran and reported failure. Show the reason. Never auto-retry: the
+  // turn may already have taken actions that a second run would repeat.
+  if (text.startsWith(TURN_FAILED_PREFIX)) {
+    const safe = redactSecrets(text, scanForSecrets(text));
+    return new AgentError('unknown', {
+      shouldRetry: false,
+      shouldNewChat: false,
+      shouldSwitchModel: false,
+      retryAfterMs: 0,
+      userMessage: safe.length > 400 ? `${safe.slice(0, 400)}…` : safe,
+    }, raw);
+  }
 
   // Context exhaustion: process exits with code 1 when context is full
   if (text.includes('exited with code 1') && contextTokens && contextTokens > 0) {

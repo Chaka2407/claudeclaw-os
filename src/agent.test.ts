@@ -12,6 +12,7 @@ vi.mock('./env.js', () => ({
 
 vi.mock('./config.js', () => ({
   AGENT_MAX_TURNS: 30,
+  DEFAULT_TIMEZONE: 'America/New_York',
   PROJECT_ROOT: '/tmp/test',
   agentCwd: undefined,
   agentSystemPrompt: undefined,
@@ -30,7 +31,7 @@ vi.mock('./logger.js', () => ({
   },
 }));
 
-import { runAgentWithRetry } from './agent.js';
+import { runAgent, runAgentWithRetry, withCurrentTime } from './agent.js';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -58,6 +59,56 @@ function resultEvent(text: string) {
     total_cost_usd: 0.01,
   };
 }
+
+describe('withCurrentTime', () => {
+  it('uses the local date, not the UTC date, late at night', () => {
+    const out = withCurrentTime('anything tomorrow?', new Date('2026-12-31T04:00:36Z'));
+    expect(out).toBe('[Current date and time: Wednesday 2026-12-30 23:00 America/New_York]\n\nanything tomorrow?');
+  });
+
+  it('leaves slash commands alone', () => {
+    expect(withCurrentTime('/daily')).toBe('/daily');
+  });
+});
+
+describe('missing saved conversation', () => {
+  const missing = () => mockQueryEvents([
+    { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['No conversation found with session ID: old-1'] },
+  ])();
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+  });
+
+  it('starts a new conversation and answers', async () => {
+    mockQuery.mockImplementationOnce(missing).mockImplementationOnce(() => mockQueryEvents([
+      { type: 'system', subtype: 'init', session_id: 'new-1' },
+      resultEvent('OK'),
+    ])());
+    const result = await runAgentWithRetry('hi', 'old-1', noop, undefined, undefined, undefined, undefined, undefined, undefined, undefined, claudeProvider);
+    expect(result.text).toBe('OK');
+    expect(result.newSessionId).toContain('new-1');
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(mockQuery.mock.calls[0][0].options.resume).toBe('old-1');
+    expect(mockQuery.mock.calls[1][0].options.resume).toBeUndefined();
+  });
+
+  it('plain runAgent throws, so /newchat never summarises an empty chat', async () => {
+    mockQuery.mockImplementation(missing);
+    await expect(runAgent('hi', 'old-1', noop, undefined, undefined, undefined, undefined, undefined, claudeProvider))
+      .rejects.toMatchObject({ category: 'session_missing' });
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the reason for other failed turns and does not re-run them', async () => {
+    mockQuery.mockImplementation(() => mockQueryEvents([
+      { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['service unavailable: tool runner died'] },
+    ])());
+    await expect(runAgentWithRetry('hi', undefined, noop, undefined, undefined, undefined, undefined, undefined, undefined, undefined, claudeProvider))
+      .rejects.toThrow('tool runner died');
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('runAgentWithRetry', () => {
   beforeEach(() => {

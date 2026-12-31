@@ -1,5 +1,6 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
+import { TURN_FAILED_PREFIX } from '../errors.js';
 import { logger } from '../logger.js';
 import { getToolGate } from './tool-gate.js';
 import type {
@@ -160,6 +161,7 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
     // structured signal is `error` on the assistant message. Track it so the turn
     // fails instead of delivering that text as an answer.
     let authError: Error | null = null;
+    let turnError: Error | null = null;
 
     // SDK 0.3.x requires `allowDangerouslySkipPermissions: true` whenever
     // `permissionMode` is 'bypassPermissions'. Resolve the mode first, then default
@@ -332,6 +334,13 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
         // `ev.result` when no top-level text was captured.
         const assembledText = turnTextBlocks.join('\n\n').trim();
         const sdkResult = (ev.result as string | null | undefined) ?? null;
+        // Error results carry `errors` instead of `result`. With no text to show,
+        // fail the turn; otherwise callers see an empty result and say "Done."
+        if (!assembledText && !sdkResult && typeof ev.subtype === 'string' && ev.subtype.startsWith('error_')) {
+          const errors = Array.isArray(ev.errors) ? ev.errors.filter((e) => typeof e === 'string') : [];
+          turnError = new Error(`${TURN_FAILED_PREFIX} (${ev.subtype}): ${errors.join('; ') || 'no details given'}`);
+          throw turnError;
+        }
         yield {
           type: 'result',
           text: assembledText || sdkResult,
@@ -343,7 +352,7 @@ export class ClaudeSdkEngineAdapter implements AgentEngine {
       }
       }
     } catch (err) {
-      if (emittedResult) {
+      if (emittedResult && !turnError) {
         logger.warn(
           { err: err instanceof Error ? err.message : err },
           'Claude SDK process errored after final result; keeping completed turn',
